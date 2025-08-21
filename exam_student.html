@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="id">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Ujian Online (Siswa)</title>
+    <style>
+        body {
+            font-family: system-ui, Segoe UI, Roboto, Arial;
+            background: #0f172a;
+            color: #e5e7eb;
+            margin: 0
+        }
+
+        .wrap {
+            max-width: 900px;
+            margin: 20px auto;
+            padding: 16px
+        }
+
+        .card {
+            background: #111827;
+            border: 1px solid #233048;
+            border-radius: 16px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, .25)
+        }
+
+        .panel {
+            background: #0b1220;
+            border: 1px solid #233048;
+            border-radius: 12px;
+            padding: 14px;
+            margin: 12px 0
+        }
+
+        input,
+        textarea {
+            width: 100%;
+            padding: 10px;
+            border-radius: 10px;
+            border: 1px solid #233048;
+            background: #0b1220;
+            color: #e5e7eb
+        }
+
+        button {
+            border: 0;
+            padding: 10px 14px;
+            border-radius: 12px;
+            background: #22c55e;
+            color: #052e16;
+            cursor: pointer
+        }
+
+        .q {
+            padding: 10px;
+            border: 1px dashed #233048;
+            border-radius: 10px;
+            margin-bottom: 10px
+        }
+
+        .muted {
+            color: #94a3b8
+        }
+    </style>
+</head>
+
+<body>
+    <div class="wrap">
+        <div class="card">
+            <div class="panel">
+                <h2>Mulai Ujian</h2>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><label>Nama<input
+                            id="name"></label><label>Kode Ujian<input id="code"></label></div>
+                <div class="muted">Pastikan kode ujian sesuai. Soal akan dimuat dari server.</div>
+                <div style="margin-top:8px"><button id="start">Mulai</button></div>
+            </div>
+            <div id="exam" class="panel" style="display:none">
+                <div id="meta" class="muted"></div>
+                <div id="qs"></div>
+                <div style="display:flex;gap:8px;justify-content:space-between;align-items:center">
+                    <div><span id="timer" class="muted"></span></div>
+                    <div><button id="submit">Kumpulkan</button></div>
+                </div>
+            </div>
+            <div id="result" class="panel" style="display:none"></div>
+        </div>
+    </div>
+    <script>
+        const API_BASE = '';
+        const els = { name: byId('name'), code: byId('code'), start: byId('start'), exam: byId('exam'), meta: byId('meta'), qs: byId('qs'), submit: byId('submit'), result: byId('result'), timer: byId('timer') };
+        function byId(id) { return document.getElementById(id) }
+        let EXAM = null, QUESTIONS = [], START = 0, DUE = 0, TICK = null, ANSWERS = [], VIOL = 0, ALERTS = 0, REMED = 0;
+
+
+        els.start.onclick = async () => {
+            const name = els.name.value.trim(); const code = els.code.value.trim(); if (!name || !code) return alert('Isi nama & kode');
+            const r = await fetch(`${API_BASE}/questions_list.php?code=${encodeURIComponent(code)}`); const j = await r.json(); if (!j.ok) return alert('Gagal muat ujian: ' + (j.error || ''));
+            EXAM = j.exam; QUESTIONS = j.items; if (!QUESTIONS.length) return alert('Belum ada soal.');
+            START = Date.now(); DUE = START + (Number(EXAM.duration_min || 0) * 60 * 1000);
+            els.meta.textContent = `${EXAM.title} · ${EXAM.subject || ''} · Durasi ${EXAM.duration_min} menit`;
+            render(); els.exam.style.display = 'block';
+            if (EXAM.duration_min > 0) { TICK = setInterval(() => { const left = Math.max(0, Math.floor((DUE - Date.now()) / 1000)); els.timer.textContent = `Sisa waktu: ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`; if (left <= 0) { clearInterval(TICK); doSubmit(); } }, 1000); }
+        };
+
+
+        function render() { els.qs.innerHTML = ''; QUESTIONS.forEach((q, idx) => { const box = document.createElement('div'); box.className = 'q'; if (q.qtype === 'mcq_single') { box.innerHTML = `<div><strong>${idx + 1}. ${escapeHtml(q.t)}</strong></div>` + q.choices.map(c => `<label style='display:block;margin-top:4px'><input type='radio' name='q_${q.id}' value='${c.id}'> ${escapeHtml(c.text)}</label>`).join(''); } else { box.innerHTML = `<div><strong>${idx + 1}. ${escapeHtml(q.t)}</strong></div><textarea rows='4' name='q_${q.id}' placeholder='Ketik jawaban esai di sini...'></textarea>`; } els.qs.appendChild(box); }); }
+        function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c])); }
+
+
+        els.submit.onclick = () => doSubmit();
+        async function doSubmit() {
+            // kumpulkan jawaban
+            ANSWERS = []; QUESTIONS.forEach(q => { if (q.qtype === 'mcq_single') { const sel = document.querySelector(`input[name='q_${q.id}']:checked`); if (sel) { ANSWERS.push({ question_id: q.id, qtype: 'mcq_single', choice_id: Number(sel.value) }) } else { ANSWERS.push({ question_id: q.id, qtype: 'mcq_single' }) } } else { const ta = document.querySelector(`textarea[name='q_${q.id}']`); ANSWERS.push({ question_id: q.id, qtype: 'essay', answer_text: (ta?.value || '') }); } });
+            const payload = { name: els.name.value.trim(), code: els.code.value.trim(), subject: EXAM.subject || '', violations: VIOL, alerts: ALERTS, remedial: REMED, startAt: START, endAt: Date.now(), answers: ANSWERS };
+            const r = await fetch(`${API_BASE}/save_attempt.php`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }); const j = await r.json(); if (!j.ok) return alert('Gagal kirim: ' + (j.error || ''));
+            els.result.style.display = 'block'; els.result.innerHTML = `<h3>Terkirim</h3><p>Auto-score (MCQ): <strong>${j.auto_score}</strong>. Soal esai akan dinilai guru.</p>`; els.exam.style.display = 'none'; clearInterval(TICK);
+        }
+    </script>
+</body>
+
+</html>
